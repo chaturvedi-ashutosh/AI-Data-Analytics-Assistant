@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useLocation } from 'react-router-dom'
-import { Moon, Palette, Sun } from 'lucide-react'
+import { Moon, Sun } from 'lucide-react'
 import { getHealth } from '../../services/analyticsApi.js'
 import { useTheme } from '../../hooks/useTheme.js'
 import { IconButton, StatusPill } from '../ui/index.js'
@@ -9,7 +9,7 @@ const pageTitles = {
   '/': 'Workspace',
   '/history': 'Query history',
   '/schema': 'Schema explorer',
-  '/dashboards': 'Dashboards',
+  '/dashboards': 'Dashboard',
   '/settings': 'Settings',
   '/404': 'Page not found',
 }
@@ -36,7 +36,7 @@ function HealthStatus({ health, error }) {
 
 export default function TopBar() {
   const location = useLocation()
-  const { theme, setTheme, resolvedTheme, accent, setAccent } = useTheme()
+  const { setTheme, resolvedTheme } = useTheme()
   const [health, setHealth] = useState(null)
   const [healthError, setHealthError] = useState('')
   const title = pageTitles[location.pathname] || 'Asklytics'
@@ -67,23 +67,13 @@ export default function TopBar() {
   return (
     <header className="topbar sticky top-0 z-30 flex h-[68px] items-center justify-between gap-3 border-b px-4 sm:px-6 lg:px-8">
       <div className="min-w-0">
-        <p className="hidden text-[10px] font-semibold uppercase tracking-[0.16em] text-subtle sm:block">Asklytics</p>
-        <h1 className="truncate font-display text-base font-semibold tracking-tight text-ink sm:mt-0.5 sm:text-lg">{title}</h1>
+        <h1 className="truncate font-display text-base font-bold tracking-tight text-ink sm:text-lg">{title}</h1>
       </div>
       <div className="flex shrink-0 items-center gap-2 sm:gap-4">
         <HealthStatus health={health} error={healthError} />
         <span className="hidden h-6 w-px bg-line sm:block" aria-hidden="true" />
         <IconButton onClick={toggleTheme} label={`Switch to ${isDark ? 'light' : 'dark'} theme`} title={`Switch to ${isDark ? 'light' : 'dark'} theme`}>
           <ThemeIcon size={17} aria-hidden="true" />
-        </IconButton>
-        <IconButton
-          type="button"
-          className="accent-switch"
-          onClick={() => setAccent(accent === 'amethyst' ? 'berry' : 'amethyst')}
-          label={`Change accent to ${accent === 'amethyst' ? 'Berry Blush' : 'Indigo / Dark Amethyst'}`}
-          title={`Current: ${accent === 'amethyst' ? 'Indigo / Dark Amethyst' : 'Berry Blush'}. Click to change accent.`}
-        >
-          <Palette size={17} aria-hidden="true" />
         </IconButton>
       </div>
     </header>

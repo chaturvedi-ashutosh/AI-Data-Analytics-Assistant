@@ -1,7 +1,6 @@
-import { createContext, createElement, useCallback, useContext, useLayoutEffect, useMemo, useState } from 'react'
+import { createContext, createElement, useContext, useLayoutEffect, useMemo, useState } from 'react'
 
 const THEME_KEY = 'asklytics-theme'
-const ACCENT_KEY = 'asklytics-accent'
 const ThemeContext = createContext(null)
 
 function readPreference(key, allowed, fallback) {
@@ -19,33 +18,22 @@ function resolveTheme(theme) {
     : 'light'
 }
 
-function applyAppearance(theme, accent) {
+function applyAppearance(theme) {
   const dark = resolveTheme(theme) === 'dark'
   document.documentElement.classList.toggle('dark', dark)
   document.documentElement.dataset.theme = theme
-  document.documentElement.dataset.accent = accent
   document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
 }
 
 export function ThemeProvider({ children }) {
   const [theme, setTheme] = useState(() => readPreference(THEME_KEY, ['light', 'dark', 'system'], 'system'))
-  const [accent, setAccentValue] = useState(() => readPreference(ACCENT_KEY, ['amethyst', 'berry'], 'amethyst'))
   const [resolvedTheme, setResolvedTheme] = useState(() => resolveTheme(theme))
 
-  const setAccent = useCallback((nextAccent) => {
-    const value = typeof nextAccent === 'function' ? nextAccent(accent) : nextAccent
-    if (!['amethyst', 'berry'].includes(value)) return
-    document.documentElement.dataset.accent = value
-    try { window.localStorage.setItem(ACCENT_KEY, value) } catch { /* The selection still applies for this session. */ }
-    setAccentValue(value)
-  }, [accent])
-
   useLayoutEffect(() => {
-    applyAppearance(theme, accent)
+    applyAppearance(theme)
     setResolvedTheme(resolveTheme(theme))
     try {
       window.localStorage.setItem(THEME_KEY, theme)
-      window.localStorage.setItem(ACCENT_KEY, accent)
     } catch {
       // The current session still uses the selected appearance if storage is unavailable.
     }
@@ -53,14 +41,14 @@ export function ThemeProvider({ children }) {
     const preference = window.matchMedia?.('(prefers-color-scheme: dark)')
     if (!preference) return undefined
     const update = () => {
-      applyAppearance('system', accent)
+      applyAppearance('system')
       setResolvedTheme(resolveTheme('system'))
     }
     preference.addEventListener?.('change', update)
     return () => preference.removeEventListener?.('change', update)
-  }, [theme, accent])
+  }, [theme])
 
-  const value = useMemo(() => ({ theme, setTheme, resolvedTheme, accent, setAccent }), [theme, resolvedTheme, accent])
+  const value = useMemo(() => ({ theme, setTheme, resolvedTheme }), [theme, resolvedTheme])
   return createElement(ThemeContext.Provider, { value }, children)
 }
 

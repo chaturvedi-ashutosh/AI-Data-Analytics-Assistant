@@ -40,3 +40,11 @@ test('flags only statistically separated values as potential outliers', () => {
   })
   assert.match(result.insight, /Potential outlier.*E \(100\)/)
 })
+
+test('summarizes the selected metric even when an identifier precedes it', () => {
+  const result = analyzeResults({
+    question: 'Which products generated the most revenue?',
+    rows: [{ id: 99, product: 'A', revenue: '3' }, { id: 2, product: 'B', revenue: '12' }],
+  })
+  assert.match(result.insight, /B has the highest revenue \(12\)/)
+})

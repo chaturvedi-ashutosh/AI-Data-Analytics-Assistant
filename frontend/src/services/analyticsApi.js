@@ -21,11 +21,11 @@ export function getSchema() {
   return getJson('/api/schema')
 }
 
-export async function analyzeQuestion(question, conversationId, { signal } = {}) {
+export async function analyzeQuestion(question, conversationId, { signal, history } = {}) {
   const response = await fetch(`${API_BASE_URL}/api/analyze`, {
     method: 'POST',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ question, conversationId }),
+    body: JSON.stringify({ question, conversationId, history }),
     signal,
   })
   const payload = await response.json()

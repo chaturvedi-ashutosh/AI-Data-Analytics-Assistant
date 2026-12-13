@@ -3,74 +3,82 @@ import { validateSql } from './sqlValidator.js'
 import { executeAnalyticsQuery } from './queryService.js'
 import { analyzeResults } from './resultAnalyzer.js'
 import { buildVisualization } from './visualizationService.js'
+import { getReferencedTurns } from './promptService.js'
 
 export async function analyzeQuestion(question, {
   conversationContext = null,
   generator = generateSqlForQuestion,
   queryExecutor = executeAnalyticsQuery,
 } = {}) {
-  const generated = await generator(question, { conversationContext })
-  if (generated.status === 'clarification_needed') {
-    return { question, sql: null, explanation: generated.explanation, status: 'clarification_needed' }
-  }
+  let options = { conversationContext }
+  let priorClarification
+  for (const isRetry of [false, true]) {
+    const generated = await generator(question, options)
+    if (generated.status === 'clarification_needed') {
+      // Some model drafts describe the SQL they would write without asking for missing information.
+      const explanation = generated.explanation || ''
+      const describesQuery = /\b(?:join|group|filter|aggregate|count|sum)\b/i.test(explanation)
+      const hasReferencedSql = Array.isArray(conversationContext) &&
+        getReferencedTurns(conversationContext, question).some(({ sql }) => sql)
+      const unavailable = /\b(unavailable|not (?:available|provided|present|supported)|does not (?:contain|include|exist))\b/i.test(explanation)
+      if (!isRetry && conversationContext?.length && !unavailable && describesQuery &&
+          (hasReferencedSql || !explanation.includes('?'))) {
+        priorClarification = { question, sql: null, explanation, status: generated.status }
+        options = {
+          conversationContext,
+          schemaContext: generated.schemaContext,
+          validationFeedback: {
+            reason: 'The previous response described how to answer this follow-up but contained no SQL or question for the user. If the supplied schema supports the plan, write the SQL and set clarificationNeeded to false.',
+            repairHint: 'Write a new SELECT against the live tables. Add the requested dimension through the listed foreign keys and retain the earlier metric and filters. Apply a row limit only if requested.',
+            requireSql: hasReferencedSql,
+          },
+        }
+        continue
+      }
+      return { question, sql: null, explanation: generated.explanation, status: generated.status }
+    }
 
-  let validatedQuery
-  try {
-    validatedQuery = validateSql(generated.sql, generated.schemaContext)
-  } catch (error) {
-    let repaired
+    let validatedQuery
+    let execution
     try {
-      const repairHint = /JOIN must match/i.test(error.message)
-        ? 'Remove the non-foreign-key join. For percentage-of-total results, use a window aggregate such as SUM(SUM(oi.line_total)) OVER () in the grouped product query; keep only products JOIN order_items ON oi.product_id = p.id.'
-        : null
-      repaired = await generator(question, {
+      validatedQuery = validateSql(generated.sql, generated.schemaContext)
+      execution = await queryExecutor(validatedQuery)
+    } catch (error) {
+      const rejected = error.code === 'SQL_VALIDATION_FAILED'
+      if (isRetry || (!rejected && !error.sqlRepairHint)) {
+        if (priorClarification && (rejected || error.sqlRepairHint)) return priorClarification
+        if (rejected) return { status: 'rejected', reason: error.message }
+        throw error
+      }
+      options = {
         conversationContext,
         schemaContext: generated.schemaContext,
-        validationFeedback: { sql: generated.sql, reason: error.message, repairHint },
-      })
-    } catch (repairError) {
-      return { status: 'rejected', reason: repairError.message || error.message }
+        validationFeedback: {
+          sql: generated.sql,
+          reason: rejected ? error.message : error.sqlRepairHint,
+          repairHint: /JOIN must match/i.test(error.message)
+            ? 'Use only the listed foreign keys. For percentages, use a window aggregate over the grouped totals.'
+            : null,
+        },
+      }
+      continue
     }
-    if (repaired.status === 'clarification_needed') {
-      return { question, sql: null, explanation: repaired.explanation, status: 'clarification_needed' }
-    }
-    try {
-      validatedQuery = validateSql(repaired.sql, repaired.schemaContext || generated.schemaContext)
-    } catch (repairError) {
-      return { status: 'rejected', reason: repairError.message }
-    }
-    generated.sql = repaired.sql
-    generated.explanation = repaired.explanation
-    generated.schemaContext = repaired.schemaContext || generated.schemaContext
-  }
 
-  const execution = await queryExecutor(validatedQuery)
-  const analysis = analyzeResults({
-    question,
-    sql: validatedQuery.sql,
-    rows: execution.rows,
-    columnMetadata: execution.columnMetadata,
-    truncated: execution.truncated,
-  })
-  const visualization = buildVisualization({
-    question,
-    rows: execution.rows,
-    columns: execution.columns,
-    columnMetadata: execution.columnMetadata,
-  })
+    const resultContext = { question, ...execution }
+    const visualization = buildVisualization(resultContext)
+    const { insight, observations } = analyzeResults({
+      ...resultContext, sql: validatedQuery.sql, visualization,
+    })
 
-  return {
-    question,
-    sql: validatedQuery.sql,
-    explanation: generated.explanation,
-    columns: execution.columns,
-    columnMetadata: execution.columnMetadata,
-    rows: execution.rows,
-    insight: analysis.insight,
-    visualization,
-    truncated: execution.truncated,
-    executionTime: execution.executionTime,
-    status: 'success',
+    return {
+      question,
+      sql: validatedQuery.sql,
+      explanation: generated.explanation,
+      ...execution,
+      insight,
+      observations,
+      visualization,
+      status: 'success',
+    }
   }
 }
-

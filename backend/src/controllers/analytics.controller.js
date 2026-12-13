@@ -5,7 +5,8 @@ import { analyzeQuestion as analyzeQuestionService } from '../services/analytics
 export const analyzeQuestion = asyncHandler(async (request, response) => {
   const question = request.validated.body.question.trim()
   const conversationId = request.validated.body.conversationId
-  const conversationContext = getConversationContext(conversationId)
+  const savedHistory = request.validated.body.history
+  const conversationContext = savedHistory ?? getConversationContext(conversationId)
   const result = await analyzeQuestionService(question, { conversationContext })
   if (result.status === 'rejected') {
     console.warn('Rejected generated SQL during validation', { message: result.reason })
@@ -14,7 +15,13 @@ export const analyzeQuestion = asyncHandler(async (request, response) => {
       message: 'The generated query violates read-only, schema, or resource limits and was not executed.',
     })
   }
-  if (result.status === 'clarification_needed') saveConversationTurn(conversationId, { question })
-  else saveConversationTurn(conversationId, { question, sql: result.sql })
+  if (!savedHistory) {
+    saveConversationTurn(conversationId, {
+      question,
+      sql: result.sql,
+      clarification: result.status === 'clarification_needed' ? result.explanation : undefined,
+      answer: result.insight,
+    })
+  }
   response.json(result)
 })

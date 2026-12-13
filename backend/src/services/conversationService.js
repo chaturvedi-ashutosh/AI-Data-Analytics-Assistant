@@ -1,4 +1,5 @@
 const MAX_CONVERSATIONS = 200
+const MAX_TURNS = 100
 const TTL_MS = 30 * 60 * 1000
 const conversations = new Map()
 
@@ -12,21 +13,26 @@ function pruneExpired(now = Date.now()) {
 }
 
 export function getConversationContext(id) {
-  if (!id) return null
+  if (!id) return []
   pruneExpired()
   const state = conversations.get(id)
-  if (!state) return null
+  if (!state) return []
   state.updatedAt = Date.now()
-  return { previousQuestion: state.previousQuestion, previousSql: state.previousSql }
+  conversations.delete(id)
+  conversations.set(id, state)
+  return state.turns
 }
 
-export function saveConversationTurn(id, { question, sql = null }) {
+export function saveConversationTurn(id, { question, sql, clarification, answer }) {
   if (!id) return
-  pruneExpired()
-  conversations.delete(id)
+  const turns = getConversationContext(id)
   conversations.set(id, {
-    previousQuestion: String(question).slice(0, 1000),
-    previousSql: typeof sql === 'string' ? sql.slice(0, 12000) : null,
+    turns: [...turns, {
+      question: question.slice(0, 1000),
+      ...(sql && { sql: sql.slice(0, 12000) }),
+      ...(clarification && { clarification: clarification.slice(0, 1000) }),
+      ...(answer && { answer: answer.slice(0, 600) }),
+    }].slice(-MAX_TURNS),
     updatedAt: Date.now(),
   })
   pruneExpired()

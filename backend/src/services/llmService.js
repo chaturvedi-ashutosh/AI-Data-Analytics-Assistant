@@ -1,17 +1,28 @@
 import { Ollama } from 'ollama'
 import { config } from '../config/env.js'
-import { buildMessages } from './promptService.js'
+import { buildMessages, sqlResponseFormat } from './promptService.js'
 
-const ollama = new Ollama({ host: config.ollamaHost })
+const ollama = new Ollama({
+  host: config.ollamaHost,
+  // The SDK's non-streaming chat method does not forward a request signal to fetch.
+  fetch: (url, options) => fetch(url, { ...options, signal: AbortSignal.timeout(config.ollamaTimeoutMs) }),
+})
 
 export async function requestCompletion(question, schemaContext, { client = ollama, conversationContext = null, validationFeedback = null } = {}) {
+  const format = validationFeedback?.requireSql
+    ? { ...sqlResponseFormat, properties: {
+        ...sqlResponseFormat.properties,
+        sql: { type: 'string', minLength: 1 },
+        clarificationNeeded: { type: 'boolean', const: false },
+      } }
+    : sqlResponseFormat
   try {
     const response = await client.chat({
       model: config.ollamaModel,
       messages: buildMessages(question, schemaContext, conversationContext, validationFeedback),
-      format: 'json',
+      format,
+      stream: false,
       options: { temperature: config.ollamaTemperature, num_ctx: config.ollamaNumCtx },
-      signal: AbortSignal.timeout(config.ollamaTimeoutMs),
     })
     return response.message?.content || ''
   } catch (error) {

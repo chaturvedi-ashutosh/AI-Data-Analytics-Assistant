@@ -1,18 +1,25 @@
 import { useEffect, useRef, useState } from 'react'
-import { Activity, ArrowRight, MessageSquareText, Plus, Sparkles } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
+import { ArrowUpRight, ChartNoAxesColumnIncreasing, Database, Layers3, Package, Pencil, Plus, ShieldCheck, Sparkles, TrendingUp } from 'lucide-react'
 import { analyzeQuestion, getSchema } from '../services/analyticsApi.js'
 import ChatInput from '../components/ChatInput.jsx'
 import ChatMessage from '../components/ui/ChatMessage.jsx'
 import ErrorMessage from '../components/ErrorMessage.jsx'
 import LoadingIndicator from '../components/LoadingIndicator.jsx'
-import RecentQueries from '../components/RecentQueries.jsx'
+import RenameChatDialog from '../components/RenameChatDialog.jsx'
 import ResultsPanel from '../components/ResultsPanel.jsx'
-import { consumePendingNavigation, loadDashboardPins, loadQueryHistory, saveDashboardPins, saveQueryHistory } from '../lib/storage.js'
+import { consumePendingNavigation, loadDashboardPins, saveDashboardPins } from '../lib/storage.js'
+import { appendChatTurn, buildChatHistory, createChatId, defaultChatTitle, loadChat, saveChatResult } from '../lib/chats.js'
 
+const ACTIVE_CHAT_KEY = 'asklytics-active-chat'
 const FEEDBACK_STORAGE_KEY = 'asklytics-answer-feedback'
 
-function createId() {
-  return window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`
+function formatTime(value) {
+  return new Date(value).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+}
+
+function defaultResultTab(result) {
+  return result?.visualization?.type === 'table' ? 'table' : 'chart'
 }
 
 function readFeedback() {
@@ -27,28 +34,66 @@ function readFeedback() {
 }
 
 const starterQuestionTemplates = [
-  { title: 'Monthly revenue', question: 'Show monthly revenue', detail: 'Track sales over time', tables: ['orders', 'order_items'] },
-  { title: 'Top products', question: 'Which products generated the most revenue?', detail: 'Rank products by sales', tables: ['products', 'order_items'] },
-  { title: 'Order status', question: 'Compare order counts by status', detail: 'Compare order volumes', tables: ['orders'] },
-  { title: 'Orders by region', question: 'Which regions had the most orders?', detail: 'Compare customer regions', tables: ['orders', 'customers', 'regions'] },
+  { title: 'Monthly revenue', question: 'Show monthly revenue', tables: ['orders'], icon: TrendingUp },
+  { title: 'Top products', question: 'Which products generated the most revenue?', tables: ['products', 'order_items'], icon: Package },
+  { title: 'Order status', question: 'Compare order counts by status', tables: ['orders'], icon: Layers3 },
+  { title: 'Orders by region', question: 'Compare order counts by customer region', tables: ['orders', 'customers', 'regions'], icon: ChartNoAxesColumnIncreasing },
 ]
 
 export default function WorkspacePage() {
+  const [params, setParams] = useSearchParams()
+  const [draftId] = useState(() => {
+    try { return window.sessionStorage.getItem(ACTIVE_CHAT_KEY) || createChatId() }
+    catch { return createChatId() }
+  })
+  const conversationId = params.get('chat') || draftId
+  const [loaded, setLoaded] = useState(null)
+
+  useEffect(() => {
+    if (!params.has('chat')) setParams({ chat: conversationId }, { replace: true })
+  }, [params, conversationId, setParams])
+
+  useEffect(() => {
+    let active = true
+    try { window.sessionStorage.setItem(ACTIVE_CHAT_KEY, conversationId) } catch { /* The URL still identifies the chat. */ }
+    loadChat(conversationId)
+      .then((chat) => { if (active) setLoaded({ conversationId, chat }) })
+      .catch(() => { if (active) setLoaded({ conversationId, error: 'Saved chats could not be loaded in this browser.' }) })
+    return () => { active = false }
+  }, [conversationId])
+
+  if (loaded?.conversationId !== conversationId) {
+    return <div className="page-frame"><LoadingIndicator /></div>
+  }
+  return (
+    <ConversationWorkspace
+      key={conversationId}
+      conversationId={conversationId}
+      savedChat={loaded.chat}
+      loadError={loaded.error}
+      onNewChat={() => setParams({ chat: createChatId() })}
+    />
+  )
+}
+
+function ConversationWorkspace({ conversationId, savedChat, loadError, onNewChat }) {
   const [tables, setTables] = useState([])
   const [schemaLoading, setSchemaLoading] = useState(true)
   const [schemaError, setSchemaError] = useState('')
   const [question, setQuestion] = useState('')
-  const [conversationId, setConversationId] = useState(createId)
-  const [messages, setMessages] = useState([])
-  const [analysis, setAnalysis] = useState(null)
+  const [turns, setTurns] = useState(savedChat?.turns || [])
+  const [title, setTitle] = useState(savedChat?.title || '')
+  const [renaming, setRenaming] = useState(false)
+  const [saveError, setSaveError] = useState('')
+  const [selectedTurnId, setSelectedTurnId] = useState(() => savedChat?.turns.findLast((turn) => turn.result)?.id)
+  const analysis = turns.find(({ id }) => id === selectedTurnId)?.result
+  const lastTurn = turns.at(-1)
   const [analysisError, setAnalysisError] = useState('')
   const [loading, setLoading] = useState(false)
-  const [recentQueries, setRecentQueries] = useState(loadQueryHistory)
   const [dashboardPins, setDashboardPins] = useState(loadDashboardPins)
   const [pinError, setPinError] = useState('')
   const [answerFeedback, setAnswerFeedback] = useState(readFeedback)
-  const [lastQuestion, setLastQuestion] = useState('')
-  const [resultTab, setResultTab] = useState('chart')
+  const [resultTab, setResultTab] = useState(() => defaultResultTab(analysis))
   const requestController = useRef(null)
   const threadEndRef = useRef(null)
 
@@ -62,16 +107,13 @@ export default function WorkspacePage() {
   }, [])
 
   useEffect(() => {
-    saveQueryHistory(recentQueries)
-  }, [recentQueries])
-
-  useEffect(() => {
     const pending = consumePendingNavigation()
-    if (pending?.type === 'question' && typeof pending.value === 'string') {
-      submitQuestion(null, pending.value)
-    } else if (pending?.type === 'insert' && typeof pending.value === 'string') {
-      setQuestion(pending.value)
-    }
+    if (pending?.type === 'insert' && typeof pending.value === 'string') setQuestion(pending.value)
+  }, [])
+
+  useEffect(() => () => {
+    requestController.current?.abort()
+    requestController.current = null
   }, [])
 
   useEffect(() => {
@@ -79,30 +121,18 @@ export default function WorkspacePage() {
   }, [answerFeedback])
 
   useEffect(() => {
+    if (!turns.length) return
     const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    threadEndRef.current?.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'end' })
-  }, [messages, loading])
-
-  function resetChat() {
-    requestController.current?.abort()
-    requestController.current = null
-    setConversationId(createId())
-    setMessages([])
-    setQuestion('')
-    setAnalysis(null)
-    setAnalysisError('')
-    setLastQuestion('')
-    setResultTab('chart')
-    setLoading(false)
-  }
+    const thread = threadEndRef.current?.parentElement
+    thread?.scrollTo({ top: thread.scrollHeight, behavior: reducedMotion ? 'auto' : 'smooth' })
+  }, [turns, loading])
 
   useEffect(() => {
-    function handleNewChat() { resetChat() }
     function handleShortcuts(event) {
       const modifier = event.ctrlKey || event.metaKey
       if (modifier && !event.shiftKey && event.key.toLowerCase() === 'k') {
         event.preventDefault()
-        window.dispatchEvent(new Event('asklytics:new-chat'))
+        onNewChat()
       } else if (event.key === '/' && !modifier && !event.altKey && !event.shiftKey) {
         const target = event.target
         const isEditing = target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
@@ -114,26 +144,11 @@ export default function WorkspacePage() {
         cancelRequest()
       }
     }
-    window.addEventListener('asklytics:new-chat', handleNewChat)
     window.addEventListener('keydown', handleShortcuts)
     return () => {
-      window.removeEventListener('asklytics:new-chat', handleNewChat)
       window.removeEventListener('keydown', handleShortcuts)
     }
-  }, [])
-
-  function addToHistory(questionText, turnConversationId) {
-    setRecentQueries((items) => {
-      const previous = items.find((item) => item.question === questionText)
-      const entry = {
-        id: previous?.id || createId(), question: questionText,
-        pinned: previous?.pinned || false, createdAt: new Date().toISOString(), conversationId: turnConversationId,
-      }
-      const next = [entry, ...items.filter((item) => item.question !== questionText)]
-      const pinned = next.filter((item) => item.pinned)
-      return [...pinned, ...next.filter((item) => !item.pinned).slice(0, Math.max(0, 100 - pinned.length))]
-    })
-  }
+  }, [onNewChat])
 
   function togglePinnedAnalysis() {
     if (analysis?.status !== 'success') return
@@ -145,9 +160,10 @@ export default function WorkspacePage() {
     const next = existing
       ? dashboardPins.filter((item) => item.id !== existing.id)
       : [{
-          id: createId(), question: analysis.question || lastQuestion, sql: analysis.sql,
+          id: createChatId(), question: analysis.question || lastTurn?.question, sql: analysis.sql,
           columns: analysis.columns || [], columnMetadata: analysis.columnMetadata || [],
-          rows: analysis.rows || [], insight: analysis.insight || '', visualization: analysis.visualization || null,
+          rows: analysis.rows || [], insight: analysis.insight || '', observations: analysis.observations,
+          visualization: analysis.visualization || null,
           truncated: Boolean(analysis.truncated), executionTime: analysis.executionTime, pinnedAt: new Date().toISOString(),
         }, ...dashboardPins]
     if (!saveDashboardPins(next)) {
@@ -169,40 +185,45 @@ export default function WorkspacePage() {
   async function submitQuestion(event, overrideQuestion = '', { retry = false } = {}) {
     event?.preventDefault()
     const currentQuestion = (overrideQuestion || question).trim()
-    if (!currentQuestion || loading) return
+    if (!currentQuestion || requestController.current) return
 
-    if (!retry) setMessages((items) => [...items, {
-      id: createId(), role: 'user', text: currentQuestion,
-      time: new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
-    }])
-    setLastQuestion(currentQuestion)
-    addToHistory(currentQuestion, conversationId)
+    const turn = retry ? lastTurn : { id: createChatId(), question: currentQuestion, createdAt: new Date().toISOString() }
+    const priorTurns = retry ? turns.slice(0, -1) : turns
+    if (!retry) {
+      setTurns((current) => [...current, turn])
+      setTitle((current) => current || defaultChatTitle(turn.question))
+    }
+    setSelectedTurnId(turn.id)
     setQuestion('')
-    setAnalysis(null)
     setAnalysisError('')
     setPinError('')
     const controller = new AbortController()
     requestController.current = controller
     setLoading(true)
+
+    function finish(result) {
+      const savedResult = { ...result, answeredAt: new Date().toISOString() }
+      setTurns((current) => current.map((item) => item.id === turn.id ? { ...item, result: savedResult } : item))
+      setResultTab(defaultResultTab(result))
+      void saveChatResult(conversationId, turn.id, savedResult)
+        .catch(() => setSaveError('This answer could not be saved in your chat history.'))
+    }
+
     try {
-      const result = await analyzeQuestion(currentQuestion, conversationId, { signal: controller.signal })
+      if (!retry) {
+        await appendChatTurn(conversationId, turn)
+          .catch(() => setSaveError('This question could not be saved in your chat history.'))
+      }
       if (requestController.current !== controller) return
-      setAnalysis(result)
-      setMessages((items) => [...items, {
-        id: createId(), role: 'assistant',
-        text: result.status === 'clarification_needed' ? result.explanation : (result.insight || 'Your analysis is ready.'),
-        time: new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
-      }])
-      setResultTab(result.visualization?.type === 'table' ? 'table' : 'chart')
+      const result = await analyzeQuestion(currentQuestion, conversationId, {
+        signal: controller.signal,
+        history: buildChatHistory(priorTurns, currentQuestion),
+      })
+      if (requestController.current === controller) finish(result)
     } catch (error) {
       if (requestController.current !== controller) return
       if (error.payload?.status === 'rejected') {
-        const friendlyMessage = 'I could not safely answer that question with the available data. Try a specific table, metric, or time period.'
-        setAnalysis({ status: 'rejected', message: friendlyMessage })
-        setMessages((items) => [...items, {
-          id: createId(), role: 'assistant', text: friendlyMessage,
-          time: new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
-        }])
+        finish({ status: 'rejected', message: 'I could not safely answer that question with the available data. Try a specific table, metric, or time period.' })
       } else {
         setAnalysisError(error.message || 'Something went wrong. Please try again.')
       }
@@ -214,6 +235,12 @@ export default function WorkspacePage() {
     }
   }
 
+  function selectResult(turn) {
+    setSelectedTurnId(turn.id)
+    setResultTab(defaultResultTab(turn.result))
+    setPinError('')
+  }
+
   function toggleAnswerFeedback(answerId, rating) {
     setAnswerFeedback((current) => {
       const next = { ...current }
@@ -223,75 +250,97 @@ export default function WorkspacePage() {
     })
   }
 
-  const questionCount = messages.filter((message) => message.role === 'user').length
   const availableTables = new Set(tables.map((table) => table.name))
   const starterQuestions = starterQuestionTemplates.filter(({ tables: requiredTables }) => requiredTables.every((table) => availableTables.has(table)))
-  const formattedDate = new Intl.DateTimeFormat('en', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }).format(new Date())
 
   return (
-    <div className="mx-auto max-w-[1440px] space-y-6 px-4 py-6 sm:px-6 md:px-9 md:py-8">
-      <section className="surface-card flex flex-col justify-between gap-4 p-5 sm:flex-row sm:items-end sm:p-7">
-        <div>
-          <p className="inline-flex items-center gap-2 text-xs font-semibold text-accent"><Activity size={14} aria-hidden="true" /> {formattedDate}</p>
-          <h2 className="mt-3 font-display text-2xl font-semibold tracking-tight text-ink sm:text-3xl">Your data, in plain language.</h2>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">Ask a business question, inspect the validated SQL, and explore the answer in a chart or table.</p>
+    <div className="page-frame space-y-5">
+      <section className="analysis-hero">
+        <div className="relative max-w-xl">
+          <h2 className="analysis-heading">Ask your data anything.</h2>
+          <p className="mt-2 max-w-md text-sm leading-6 text-violet-100/85">Ask a question in plain language and explore the answer with charts, insights, and SQL.</p>
+          <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-medium text-violet-100">
+            <span className="inline-flex items-center gap-2"><ShieldCheck size={15} aria-hidden="true" /> Read-only queries</span>
+            {tables.length > 0 && <span className="inline-flex items-center gap-2"><Database size={14} aria-hidden="true" /> {tables.length} tables available</span>}
+          </div>
         </div>
-        <span className="inline-flex w-fit items-center gap-2 rounded-full border border-accent-line bg-accent-soft px-3 py-2 text-xs font-semibold text-accent"><span className="size-2 rounded-full bg-current" /> Read-only analytics</span>
       </section>
 
+      {(loadError || saveError) && <ErrorMessage message={saveError || loadError} />}
       {schemaError && <ErrorMessage message={`Schema could not be loaded: ${schemaError}`} />}
 
-      <section className="grid items-stretch gap-5 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+      <div className="grid items-stretch gap-5 min-[1080px]:grid-cols-[minmax(340px,4fr)_minmax(0,6fr)]">
         <section className="surface-card flex min-w-0 flex-col overflow-hidden" aria-label="Ask your data">
           <header className="flex items-center justify-between gap-3 border-b border-line px-4 py-4 sm:px-5">
-            <div className="flex items-center gap-3">
-              <span className="empty-icon !m-0"><Sparkles size={18} aria-hidden="true" /></span>
-              <div><h3 className="text-sm font-semibold text-ink">Ask your data</h3><p className="mt-1 text-xs text-muted">Ask a question or choose an example.</p></div>
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="panel-icon"><Sparkles size={18} aria-hidden="true" /></span>
+              <h3 className="panel-title wrap-anywhere">{title || 'New conversation'}</h3>
             </div>
-            <div className="flex items-center gap-2">
-              <span className="hidden rounded-full border border-line px-2.5 py-1.5 text-[11px] font-medium text-muted sm:inline-flex">{questionCount} asked</span>
-              <button className="icon-button !h-9 !w-9" onClick={resetChat} type="button" aria-label="Start a new chat" title="New chat"><Plus size={16} aria-hidden="true" /></button>
+            <div className="flex shrink-0 items-center gap-2">
+              {title && <button className="icon-button" type="button" onClick={() => setRenaming(true)} aria-label="Rename chat" title="Rename chat"><Pencil size={14} aria-hidden="true" /></button>}
+              <button className="button button-secondary button-sm" onClick={onNewChat} type="button"><Plus size={14} aria-hidden="true" />New chat</button>
             </div>
           </header>
-          <div className="max-h-[60dvh] min-h-56 space-y-4 overflow-y-auto bg-canvas/70 p-4 sm:max-h-[560px] sm:p-5 xl:max-h-none xl:min-h-0 xl:flex-1" role="log" aria-label="Conversation" aria-relevant="additions" aria-live="polite">
-            {!messages.length && <div className="grid min-h-48 place-items-center text-center">
-              <div className="max-w-xl">
-                <span className="empty-icon"><MessageSquareText size={20} aria-hidden="true" /></span>
-                <p className="mt-4 text-base font-semibold text-ink">What would you like to understand?</p>
-                <p className="mt-1 text-xs leading-5 text-muted">Ask about revenue, orders, customers, or products. Queries are checked before execution.</p>
-                <p className="mt-5 text-left text-[10px] font-semibold uppercase tracking-[0.15em] text-subtle">Try an example</p>
+          <div className="max-h-[min(54dvh,440px)] min-h-56 flex-1 space-y-4 overflow-y-auto overscroll-contain bg-canvas/60 p-4 sm:p-5" role="log" aria-label="Conversation" aria-relevant="additions" aria-live="polite">
+            {!turns.length && <div className="flex min-h-48 flex-col justify-center py-2">
+                <h4 className="font-display text-lg font-bold tracking-tight text-ink">Start with a question</h4>
+                <p className="mt-1 text-sm leading-6 text-muted">Choose an example or write your own below.</p>
                 {schemaLoading ? <p className="mt-2 text-xs text-muted" role="status">Loading examples from your schema...</p> : starterQuestions.length ? (
-                  <div className="mt-2 grid gap-2 text-left sm:grid-cols-2">
-                    {starterQuestions.map(({ title, question: example, detail }) => <button className="group flex min-h-16 items-center justify-between gap-3 rounded-xl border border-line bg-surface px-3 py-2.5 text-left transition hover:border-accent hover:bg-accent-soft" key={title} onClick={() => submitQuestion(null, example)} type="button"><span><span className="block text-xs font-semibold text-ink">{title}</span><span className="mt-1 block text-[11px] text-muted">{detail}</span></span><ArrowRight className="text-subtle group-hover:text-accent" size={14} aria-hidden="true" /></button>)}
+                  <div className="mt-4 grid grid-cols-2 gap-2.5">
+                    {starterQuestions.map(({ title, question: example, icon: Icon }) => (
+                      <button className="starter-question group" key={title} onClick={() => submitQuestion(null, example)} type="button">
+                        <span className="flex w-full items-center justify-between gap-2 text-accent"><Icon size={17} aria-hidden="true" /><ArrowUpRight className="text-subtle transition group-hover:text-accent" size={14} aria-hidden="true" /></span>
+                        {title}
+                      </button>
+                    ))}
                   </div>
                 ) : <p className="mt-2 rounded-lg border border-dashed border-line px-3 py-2 text-xs text-muted" role="status">{schemaError ? 'Examples are unavailable because the schema could not be loaded.' : 'No matching example tables were found.'}</p>}
-              </div>
             </div>}
-            {messages.map((message, index) => <ChatMessage key={message.id || `${index}-${message.time}`} {...message} feedback={answerFeedback[message.id]} onFeedback={toggleAnswerFeedback} />)}
+            {turns.map((turn) => {
+              const result = turn.result
+              const answerId = `${turn.id}:answer`
+              return (
+                <div className="space-y-3" key={turn.id}>
+                  <ChatMessage role="user" text={turn.question} time={formatTime(turn.createdAt)} />
+                  {result && <ChatMessage
+                    id={answerId}
+                    role="assistant"
+                    text={result.insight || result.explanation || result.message || 'Your analysis is ready.'}
+                    time={result.answeredAt && formatTime(result.answeredAt)}
+                    feedback={answerFeedback[answerId]}
+                    onFeedback={toggleAnswerFeedback}
+                    onViewResult={result.status === 'success' ? () => selectResult(turn) : undefined}
+                    resultSelected={selectedTurnId === turn.id}
+                    resultDisabled={loading}
+                  />}
+                </div>
+              )
+            })}
             {loading && <LoadingIndicator />}
             <div ref={threadEndRef} aria-hidden="true" />
           </div>
           <div className="border-t border-line bg-surface p-4 sm:p-5">
-            <ErrorMessage message={analysisError} onDismiss={() => setAnalysisError('')} onRetry={lastQuestion ? () => submitQuestion(null, lastQuestion, { retry: true }) : undefined} />
-            <div className={analysisError ? 'mt-3' : ''}><ChatInput value={question} onChange={setQuestion} onSubmit={submitQuestion} onCancel={cancelRequest} loading={loading} placeholder={analysis?.status === 'clarification_needed' ? 'Answer the clarification above...' : undefined} /></div>
+            <ErrorMessage message={analysisError} onDismiss={() => setAnalysisError('')} onRetry={lastTurn && !lastTurn.result ? () => submitQuestion(null, lastTurn.question, { retry: true }) : undefined} />
+            {!analysisError && !loading && lastTurn && !lastTurn.result && <button className="button button-secondary button-sm mb-3" type="button" onClick={() => submitQuestion(null, lastTurn.question, { retry: true })}>{lastTurn.imported ? 'Rerun last saved question' : 'Run last unanswered question'}</button>}
+            <div className={analysisError ? 'mt-3' : ''}><ChatInput value={question} onChange={setQuestion} onSubmit={submitQuestion} onCancel={cancelRequest} loading={loading} placeholder={lastTurn?.result?.status === 'clarification_needed' ? 'Answer the clarification above...' : undefined} /></div>
           </div>
         </section>
 
-        <div className="space-y-5">
           <ResultsPanel
             analysis={analysis}
+            loading={loading}
             activeTab={resultTab}
             onTabChange={setResultTab}
-            onFollowUp={setQuestion}
+            onFollowUp={(value) => {
+              setQuestion(value)
+              document.getElementById('analytics-question')?.focus()
+            }}
             onPinResult={togglePinnedAnalysis}
             isPinned={Boolean(analysis && dashboardPins.some((item) => item.question === analysis.question && item.sql === analysis.sql))}
             pinError={pinError}
           />
-          <aside aria-label="Workspace history">
-            <RecentQueries items={recentQueries} onRun={(value) => submitQuestion(null, value)} onTogglePin={(id) => setRecentQueries((items) => items.map((item) => item.id === id ? { ...item, pinned: !item.pinned } : item))} onClear={() => setRecentQueries([])} />
-          </aside>
-        </div>
-      </section>
+      </div>
+      {renaming && <RenameChatDialog chat={{ id: conversationId, title }} onRenamed={setTitle} onClose={() => setRenaming(false)} />}
     </div>
   )
 }

@@ -37,7 +37,7 @@ test('runs the generated SQL through validation, execution, analysis and visuali
   assert.deepEqual(response.columns, ['status', 'order_count'])
   assert.equal(response.rows.length, 2)
   assert.equal(response.visualization.type, 'bar')
-  assert.match(response.insight, /completed has the highest order_count/)
+  assert.match(response.insight, /completed has the highest order count/)
 })
 
 test('does not execute SQL rejected by validation', async () => {
@@ -94,4 +94,46 @@ test('returns clarification without running SQL and forwards safe follow-up cont
   assert.equal(clarification.status, 'clarification_needed')
   assert.deepEqual(receivedContext, { previousQuestion: 'Show monthly revenue', previousSql: 'SELECT ...' })
   assert.equal(executeCount, 0)
+})
+
+test('repairs a PostgreSQL grouping error once and checks the revised SQL before execution', async () => {
+  const drafts = []
+  const attempts = []
+  const result = await analyzeQuestion('Order totals by status', {
+    generator: async (_question, options) => {
+      drafts.push(options)
+      return {
+        schemaContext,
+        sql: drafts.length === 1
+          ? 'SELECT status, SUM(total_amount) AS revenue FROM orders'
+          : 'SELECT status, SUM(total_amount) AS revenue FROM orders GROUP BY status',
+      }
+    },
+    queryExecutor: async ({ sql }) => {
+      attempts.push(sql)
+      if (attempts.length === 1) throw Object.assign(new Error('Query failed'), { sqlRepairHint: 'Check the GROUP BY clause.' })
+      return { columns: ['status', 'revenue'], rows: [{ status: 'completed', revenue: 100 }] }
+    },
+  })
+  assert.equal(result.status, 'success')
+  assert.equal(drafts[1].validationFeedback.reason, 'Check the GROUP BY clause.')
+  assert.equal(attempts.length, 2)
+  assert.match(attempts[1], /GROUP BY status/)
+})
+
+test('retries a follow-up response that explains a query plan without asking a question', async () => {
+  const attempts = []
+  const result = await analyzeQuestion('Break down the first result by status', {
+    conversationContext: [{ question: 'Count my orders', sql: 'SELECT COUNT(*) FROM orders' }],
+    generator: async (_question, options) => {
+      attempts.push(options)
+      return attempts.length === 1
+        ? { status: 'clarification_needed', explanation: 'We can group the orders by status and count each group.', schemaContext }
+        : { sql: 'SELECT status, COUNT(*) AS order_count FROM orders GROUP BY status', schemaContext }
+    },
+    queryExecutor: async () => ({ columns: ['status', 'order_count'], rows: [{ status: 'completed', order_count: 2 }] }),
+  })
+  assert.equal(result.status, 'success')
+  assert.equal(attempts.length, 2)
+  assert.match(attempts[1].validationFeedback.reason, /contained no SQL/)
 })

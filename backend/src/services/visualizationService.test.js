@@ -47,3 +47,29 @@ test('falls back to a table for empty or unsupported data', () => {
   assert.equal(buildVisualization({ question: 'Empty', rows: [], columns: [] }).type, 'table')
   assert.equal(buildVisualization({ question: 'Details', rows: [{ label: 'x' }], columns: ['label'] }).type, 'table')
 })
+
+test('keeps partial percentages on a bar chart and preserves nulls in a series', () => {
+  const chart = buildVisualization({
+    question: 'Top 3 products and their percentage of total revenue',
+    rows: [{ product: 'A', revenue_percentage: '36' }, { product: 'B', revenue_percentage: '18' }],
+  })
+  assert.equal(chart.type, 'bar')
+  assert.equal(chart.canUsePie, false)
+  const series = buildVisualization({
+    question: 'Monthly revenue',
+    rows: [{ sales_month: '2025-02', revenue: '12' }, { sales_month: '2025-01', revenue: null }],
+  })
+  assert.equal(series.type, 'line')
+  assert.deepEqual(series.data.map(({ revenue }) => revenue), [null, 12])
+})
+
+test('prefers the requested order count over customer count for a customer-region grouping', () => {
+  const chart = buildVisualization({
+    question: 'Compare order counts by customer region',
+    rows: [
+      { region: 'East', customer_count: '2', order_count: '5' },
+      { region: 'West', customer_count: '3', order_count: '8' },
+    ],
+  })
+  assert.equal(chart.yAxis, 'order_count')
+})

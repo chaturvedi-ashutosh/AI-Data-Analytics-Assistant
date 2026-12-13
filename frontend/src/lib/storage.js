@@ -3,7 +3,7 @@ const DASHBOARD_KEY = 'asklytics-dashboard-pins'
 const PREFERENCES_KEY = 'asklytics-ui-preferences'
 const PENDING_KEY = 'asklytics-pending-navigation'
 
-const defaultPreferences = { density: 'comfortable', defaultChartType: 'auto' }
+const defaultPreferences = { defaultChartType: 'auto' }
 
 function readJson(key, fallback) {
   try {
@@ -30,10 +30,6 @@ export function loadQueryHistory() {
     : []
 }
 
-export function saveQueryHistory(items) {
-  return writeJson(HISTORY_KEY, items.slice(0, 100))
-}
-
 export function loadDashboardPins() {
   const value = readJson(DASHBOARD_KEY, [])
   return Array.isArray(value)
@@ -48,7 +44,6 @@ export function saveDashboardPins(items) {
 export function loadUiPreferences() {
   const value = readJson(PREFERENCES_KEY, {})
   return {
-    density: value?.density === 'compact' ? 'compact' : defaultPreferences.density,
     defaultChartType: ['auto', 'bar', 'line', 'pie'].includes(value?.defaultChartType)
       ? value.defaultChartType
       : defaultPreferences.defaultChartType,
@@ -57,7 +52,6 @@ export function loadUiPreferences() {
 
 export function saveUiPreferences(preferences) {
   return writeJson(PREFERENCES_KEY, {
-    density: preferences.density === 'compact' ? 'compact' : 'comfortable',
     defaultChartType: ['auto', 'bar', 'line', 'pie'].includes(preferences.defaultChartType)
       ? preferences.defaultChartType
       : 'auto',

@@ -2,6 +2,16 @@ import { pool } from '../db/pool.js'
 import { config } from '../config/env.js'
 import { approvedAnalyticsTables } from '../config/analyticsSchema.js'
 
+const sqlRepairHints = {
+  '22012': 'The query attempted to divide by zero. Protect the denominator with NULLIF.',
+  '42601': 'PostgreSQL rejected the syntax. Use a simpler PostgreSQL SELECT.',
+  '42702': 'An output or source column is ambiguous. Qualify column references and use distinct output aliases.',
+  '42703': 'PostgreSQL could not resolve a column. Check column names, aliases, and their scope.',
+  '42803': 'PostgreSQL rejected the grouping. Group every selected dimension and keep aggregates out of WHERE.',
+  '42804': 'An expression uses incompatible data types. Check column types and casts.',
+  '42883': 'A function or operator does not accept these argument types. Check its PostgreSQL signature.',
+}
+
 function databaseError(error) {
   const timeout = error.code === '57014'
   const result = new Error(timeout
@@ -10,6 +20,7 @@ function databaseError(error) {
   result.status = timeout ? 408 : 500
   result.publicMessage = result.message
   result.cause = error
+  result.sqlRepairHint = sqlRepairHints[error.code]
   return result
 }
 

@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { Keyboard, Monitor, Moon, Palette, Sun } from 'lucide-react'
+import { ChevronDown, Keyboard, Monitor, Moon, Palette, Sun } from 'lucide-react'
 import PageFrame from '../components/layout/PageFrame.jsx'
 import { useTheme } from '../hooks/useTheme.js'
-import { Button, Card } from '../components/ui/index.js'
+import { Card } from '../components/ui/index.js'
 import { loadUiPreferences, saveUiPreferences } from '../lib/storage.js'
 
 const themeOptions = [
@@ -12,12 +12,11 @@ const themeOptions = [
 ]
 
 export default function SettingsPage() {
-  const { theme, setTheme, accent, setAccent } = useTheme()
+  const { theme, setTheme } = useTheme()
   const [preferences, setPreferences] = useState(loadUiPreferences)
   const [storageMessage, setStorageMessage] = useState('')
 
   useEffect(() => {
-    document.documentElement.dataset.density = preferences.density
     if (!saveUiPreferences(preferences)) setStorageMessage('Preferences are active for this session but could not be saved in this browser.')
     else setStorageMessage('')
   }, [preferences])
@@ -33,7 +32,7 @@ export default function SettingsPage() {
         <Card className="p-5 sm:p-6" aria-labelledby="appearance-title">
           <div className="flex items-center gap-3">
             <span className="empty-icon !m-0"><Palette size={18} aria-hidden="true" /></span>
-            <div><h3 className="font-display text-base font-semibold text-ink" id="appearance-title">Appearance</h3><p className="mt-1 text-xs text-muted">Theme and accent preferences are saved in this browser.</p></div>
+            <div><h3 className="font-display text-base font-semibold text-ink" id="appearance-title">Appearance</h3><p className="mt-1 text-xs text-muted">Your appearance preferences are saved in this browser.</p></div>
           </div>
           <fieldset className="mt-6">
             <legend className="mb-2.5 text-xs font-semibold text-ink">Theme</legend>
@@ -43,27 +42,6 @@ export default function SettingsPage() {
                   <Icon size={16} aria-hidden="true" /><span>{label}</span>
                 </button>
               ))}
-            </div>
-          </fieldset>
-          <fieldset className="mt-6">
-            <legend className="mb-2.5 text-xs font-semibold text-ink">Accent</legend>
-            <div className="flex flex-wrap gap-2" role="group" aria-label="Accent color">
-              <button className={`accent-option ${accent === 'amethyst' ? 'accent-option-active' : ''}`} onClick={() => setAccent('amethyst')} type="button" aria-pressed={accent === 'amethyst'}>
-                <span className="size-4 rounded-full bg-[#5f0a87]" aria-hidden="true" /> Indigo / Dark Amethyst
-              </button>
-              <button className={`accent-option ${accent === 'berry' ? 'accent-option-active' : ''}`} onClick={() => setAccent('berry')} type="button" aria-pressed={accent === 'berry'}>
-                <span className="size-4 rounded-full bg-[#a4508b]" aria-hidden="true" /> Berry Blush
-              </button>
-            </div>
-          </fieldset>
-          <fieldset className="mt-6">
-            <legend className="mb-2.5 text-xs font-semibold text-ink">Density</legend>
-            <p className="mb-2.5 text-xs text-muted">Compact mode reduces spacing across the interface.</p>
-            <div className="grid grid-cols-2 gap-2" role="group" aria-label="Interface density">
-              {[
-                { value: 'comfortable', label: 'Comfortable' },
-                { value: 'compact', label: 'Compact' },
-              ].map(({ value, label }) => <Button key={value} variant={preferences.density === value ? 'primary' : 'secondary'} aria-pressed={preferences.density === value} onClick={() => updatePreference('density', value)}>{label}</Button>)}
             </div>
           </fieldset>
           <fieldset className="mt-6">
@@ -77,12 +55,14 @@ export default function SettingsPage() {
             </select>
           </fieldset>
         </Card>
-        <Card className="p-5 sm:p-6" aria-labelledby="shortcuts-title">
-          <div className="flex items-center gap-3">
+        <details className="group surface-card">
+          <summary className="flex cursor-pointer list-none items-center gap-3 rounded-panel p-5 sm:p-6 [&::-webkit-details-marker]:hidden">
             <span className="empty-icon !m-0"><Keyboard size={18} aria-hidden="true" /></span>
-            <div><h3 className="font-display text-base font-semibold text-ink" id="shortcuts-title">Keyboard shortcuts</h3><p className="mt-1 text-xs text-muted">Available while the Workspace is open.</p></div>
-          </div>
-          <dl className="mt-5 divide-y divide-line text-xs">
+            <span className="min-w-0 flex-1 font-display text-base font-semibold text-ink">Keyboard shortcuts</span>
+            <ChevronDown size={18} className="shrink-0 text-muted transition-transform group-open:rotate-180" aria-hidden="true" />
+          </summary>
+          <p className="border-t border-line px-5 pt-4 text-xs text-muted sm:px-6">Available while the Workspace is open.</p>
+          <dl className="divide-y divide-line px-5 py-4 text-xs sm:px-6">
             {[
               ['Enter', 'Send a question'],
               ['Shift + Enter', 'Add a new line'],
@@ -93,7 +73,7 @@ export default function SettingsPage() {
               <dt className="text-muted">{description}</dt><dd><kbd className="rounded-md border border-line bg-surface-raised px-2 py-1 font-mono text-[10px] text-ink">{shortcut}</kbd></dd>
             </div>)}
           </dl>
-        </Card>
+        </details>
       </div>
     </PageFrame>
   )

@@ -1,6 +1,6 @@
 import { Bot, ThumbsDown, ThumbsUp, UserRound } from 'lucide-react'
 
-export default function ChatMessage({ id, role, text, time, feedback, onFeedback }) {
+export default function ChatMessage({ id, role, text, time, feedback, onFeedback, onViewResult, resultSelected, resultDisabled }) {
   const user = role === 'user'
   return (
     <article className={`flex items-end gap-2.5 sm:gap-3 ${user ? 'flex-row-reverse' : ''}`}>
@@ -8,8 +8,13 @@ export default function ChatMessage({ id, role, text, time, feedback, onFeedback
         {user ? <UserRound size={15} /> : <Bot size={16} />}
       </span>
       <div className={`max-w-[88%] rounded-2xl px-4 py-3 shadow-sm sm:max-w-[82%] ${user ? 'chat-user-bubble rounded-br-md' : 'rounded-bl-md border border-line bg-surface text-ink'}`}>
-        <p className="whitespace-pre-wrap text-sm leading-6">{text}</p>
+        <p className="whitespace-pre-wrap wrap-anywhere text-sm leading-6">{text}</p>
         {time && <p className={`mt-1.5 text-[10px] ${user ? 'chat-user-time' : 'text-subtle'}`}>{time}</p>}
+        {onViewResult && (
+          <button className="button button-secondary button-sm mt-2" type="button" aria-pressed={resultSelected} disabled={resultDisabled} onClick={onViewResult}>
+            {resultSelected ? 'Showing result' : 'View result'}
+          </button>
+        )}
         {!user && id && onFeedback && <div className="mt-2 flex items-center gap-1 border-t border-line pt-2" role="group" aria-label="Rate this answer">
           <span className="mr-1 text-[10px] text-subtle">Helpful?</span>
           <button className={`grid size-7 place-items-center rounded-md transition ${feedback === 'up' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300' : 'text-subtle hover:bg-surface-raised hover:text-ink'}`} onClick={() => onFeedback(id, 'up')} type="button" aria-label="Mark answer helpful" aria-pressed={feedback === 'up'}><ThumbsUp size={13} /></button>

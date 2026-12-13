@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Download, Expand, Minimize2 } from 'lucide-react'
 import {
   Bar, BarChart, CartesianGrid, Cell, Legend, Line, LineChart,
@@ -8,25 +9,45 @@ import { loadUiPreferences } from '../lib/storage.js'
 
 const COLORS = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)', 'var(--chart-5)']
 const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 })
+const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
+const month = new Intl.DateTimeFormat('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' })
+
+function fieldLabel(value) {
+  return String(value || '').replace(/_/g, ' ').replace(/^./, (char) => char.toUpperCase())
+}
+
+function axisLabel(value) {
+  const label = String(value)
+  if (/^\d{4}-(?:0[1-9]|1[0-2])$/.test(label)) return month.format(new Date(label + '-01T00:00:00Z'))
+  if (/^\d{4}-\d{2}-\d{2}T/.test(label)) return label.slice(0, 10)
+  return label
+}
 
 function availableChartTypes(visualization) {
   if (!visualization || ['table', 'kpi'].includes(visualization.type)) return []
   const data = visualization.data || []
+  const values = data.map((row) => row[visualization.yAxis])
+  const sum = values.reduce((total, value) => total + Number(value), 0)
+  const percentage = visualization.percentage ?? /percent|_pct\b/i.test(visualization.yAxis)
+  const legacyPie = data.length >= 2 && data.length <= 8 && sum > 0 &&
+    values.every((value) => value != null && Number.isFinite(Number(value)) && Number(value) >= 0) &&
+    (!percentage || Math.abs(sum - 100) <= 0.1)
   return visualization.type === 'line'
     ? ['line', 'bar']
-    : ['bar', ...(data.length <= 8 ? ['pie'] : [])]
+    : ['bar', ...((visualization.canUsePie ?? legacyPie) ? ['pie'] : [])]
 }
 
 function preferredChartType(visualization) {
   if (!visualization) return undefined
   const preference = loadUiPreferences().defaultChartType
   const supported = availableChartTypes(visualization)
-  return preference !== 'auto' && supported.includes(preference) ? preference : visualization.type
+  if (supported.includes(preference)) return preference
+  return supported.includes(visualization.type) ? visualization.type : supported[0] || visualization.type
 }
 
-function ChartTooltip({ active, payload, label }) {
+function ChartTooltip({ active, payload, label, metric, percentage }) {
   if (!active || !payload?.length) return null
-  return <div className="chart-tooltip"><p className="mb-1 font-medium text-muted">{label ?? payload[0].name}</p>{payload.map((item) => <p className="text-ink" key={item.dataKey}>{item.name}: {number.format(Number(item.value))}</p>)}</div>
+  return <div className="chart-tooltip"><p className="mb-1 font-medium text-muted">{axisLabel(label ?? payload[0].name)}</p>{payload.map((item) => <p className="flex items-baseline gap-3 text-ink" key={item.dataKey}><span>{metric}</span><strong className="tabular-nums">{number.format(Number(item.value))}{percentage ? '%' : ''}</strong></p>)}</div>
 }
 
 function downloadBlob(blob, filename) {
@@ -45,6 +66,7 @@ export default function ChartRenderer({ visualization }) {
   const chartRef = useRef(null)
   const dialogRef = useRef(null)
   const expandButtonRef = useRef(null)
+  const closeButtonRef = useRef(null)
   const [chartType, setChartType] = useState(() => preferredChartType(visualization))
   const [expanded, setExpanded] = useState(false)
   const [exportError, setExportError] = useState('')
@@ -61,7 +83,7 @@ export default function ChartRenderer({ visualization }) {
     if (!expanded) return undefined
     const previousOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
-    expandButtonRef.current?.focus()
+    closeButtonRef.current?.focus()
     const handleDialogKeys = (event) => {
       if (event.key === 'Escape') {
         setExpanded(false)
@@ -84,19 +106,32 @@ export default function ChartRenderer({ visualization }) {
     return () => {
       document.body.style.overflow = previousOverflow
       window.removeEventListener('keydown', handleDialogKeys)
-      expandButtonRef.current?.focus()
+      requestAnimationFrame(() => expandButtonRef.current?.focus())
     }
   }, [expanded])
 
   if (!visualization) return null
-  if (visualization.type === 'table') return <p className="text-sm text-muted">A chart is not useful for this result. See the table below.</p>
+  if (visualization.type === 'table') return null
+  const metric = fieldLabel(visualization.yAxis)
+  const percentage = visualization.percentage ?? /percent|_pct\b/i.test(visualization.yAxis)
+  const formatTick = (value) => compact.format(value) + (percentage ? '%' : '')
+  const categoryName = fieldLabel(visualization.xAxis)
   if (visualization.type === 'kpi') {
-    return <div className="surface-card border-accent-line bg-accent-soft p-6"><p className="text-xs font-semibold text-accent">{visualization.label || visualization.yAxis}</p><p className="mt-2 text-3xl font-semibold tracking-tight text-ink">{number.format(visualization.value ?? 0)}</p><p className="mt-1 text-xs text-muted">{visualization.title}</p></div>
+    return <div className="rounded-2xl border border-accent-line bg-accent-soft p-6 sm:p-8">
+      <p className="text-sm font-semibold text-accent">{metric}</p>
+      <p className="mt-2 break-words font-display text-4xl font-extrabold tracking-tight text-ink tabular-nums sm:text-5xl">{visualization.value == null ? '—' : number.format(visualization.value)}{visualization.value != null && percentage ? '%' : ''}</p>
+      {visualization.xAxis && visualization.label != null && <p className="mt-2 text-sm text-muted">{axisLabel(visualization.label)}</p>}
+    </div>
   }
 
   const data = visualization.data || []
   if (!data.length) return <p className="text-sm text-muted">There is not enough data to draw a chart.</p>
   const chartTypes = availableChartTypes(visualization)
+  const horizontal = chartType === 'bar' && visualization.type !== 'line'
+  const title = visualization.xAxis ? `${metric} by ${categoryName.toLowerCase()}` : metric
+  const tooltip = <ChartTooltip metric={metric} percentage={percentage} />
+  const labelWidth = horizontal && data.some((row) => axisLabel(row[visualization.xAxis]).length > 10) ? 106 : 74
+  const height = horizontal ? Math.max(250, Math.min(450, 60 + data.length * 30)) : 300
 
   async function exportPng() {
     setExportError('')
@@ -129,13 +164,17 @@ export default function ChartRenderer({ visualization }) {
         const scale = 2
         const canvas = document.createElement('canvas')
         canvas.width = width * scale
-        canvas.height = height * scale
+        const header = 48
+        canvas.height = (height + header) * scale
         const context = canvas.getContext('2d')
         if (!context) throw new Error('Canvas export is unavailable in this browser.')
         context.scale(scale, scale)
         context.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim() || '#ffffff'
-        context.fillRect(0, 0, width, height)
-        context.drawImage(image, 0, 0, width, height)
+        context.fillRect(0, 0, width, height + header)
+        context.font = '600 16px system-ui'
+        context.fillStyle = rootStyle.getPropertyValue('--ink').trim()
+        context.fillText(title, 16, 31, width - 32)
+        context.drawImage(image, 0, header, width, height)
         const png = await new Promise((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('Could not create a PNG file.')), 'image/png'))
         downloadBlob(png, 'asklytics-chart.png')
       } finally {
@@ -146,9 +185,14 @@ export default function ChartRenderer({ visualization }) {
     }
   }
 
-  return (
+  const chart = (
     <div className={expanded ? 'chart-expanded fixed inset-0 z-50 flex flex-col p-4 sm:p-7' : 'w-full'} ref={dialogRef} role={expanded ? 'dialog' : undefined} aria-modal={expanded || undefined} aria-label={expanded ? 'Expanded chart' : undefined}>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="mr-auto">
+          <p className="font-display text-base font-bold tracking-tight text-ink">{title}</p>
+          <p className="mt-0.5 text-xs text-muted">{data.length} {data.length === 1 ? 'data point' : 'data points'}</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
         <div className="chart-type-control flex flex-wrap gap-1 rounded-lg p-1" role="group" aria-label="Chart type">
           {chartTypes.map((type) => (
             <button className={`chart-type-button rounded-md px-2.5 py-1.5 text-[11px] font-medium capitalize transition ${chartType === type ? 'chart-type-button-active' : ''}`} key={type} onClick={() => setChartType(type)} aria-pressed={chartType === type} type="button">{type}</button>
@@ -156,33 +200,38 @@ export default function ChartRenderer({ visualization }) {
         </div>
         <div className="flex items-center gap-1.5">
           <button className="button button-secondary button-sm inline-flex gap-1.5" onClick={exportPng} type="button" aria-label="Download chart as PNG"><Download size={13} /><span className="hidden sm:inline">PNG</span></button>
-          <button className="button button-secondary button-sm inline-flex gap-1.5" onClick={() => setExpanded((value) => !value)} type="button" aria-label={expanded ? 'Close expanded chart' : 'Expand chart'} aria-expanded={expanded} ref={expandButtonRef}>{expanded ? <Minimize2 size={13} /> : <Expand size={13} />}<span className="hidden sm:inline">{expanded ? 'Close' : 'Expand'}</span></button>
+          <button className="button button-secondary button-sm inline-flex gap-1.5" onClick={() => setExpanded((value) => !value)} type="button" aria-label={expanded ? 'Close expanded chart' : 'Expand chart'} aria-expanded={expanded} ref={expanded ? closeButtonRef : expandButtonRef}>{expanded ? <Minimize2 size={13} /> : <Expand size={13} />}</button>
+        </div>
         </div>
       </div>
-      <div className={`${expanded ? 'min-h-0 flex-1' : 'h-80'} w-full`} ref={chartRef} role="img" aria-label={visualization.title || `${chartType} chart`} aria-describedby={chartDescriptionId}>
-        <ResponsiveContainer width="100%" height="100%">
+      <div className={`${expanded ? 'min-h-0 flex-1' : ''} w-full min-w-0 rounded-xl border border-line bg-surface py-2`} style={expanded ? undefined : { height }} ref={chartRef} role="img" aria-label={title} aria-describedby={chartDescriptionId}>
+        <ResponsiveContainer width="100%" height="100%" minWidth={0}>
           {chartType === 'line' ? (
             <LineChart data={data} margin={{ top: 12, right: 18, bottom: 6, left: 4 }}>
               <CartesianGrid stroke={gridColor} strokeDasharray="3 3" vertical={false} />
-              <XAxis dataKey={visualization.xAxis} tick={{ fontSize: 11, fill: axisColor }} tickLine={false} axisLine={{ stroke: gridColor }} />
-              <YAxis tick={{ fontSize: 11, fill: axisColor }} tickFormatter={(value) => number.format(value)} tickLine={false} axisLine={false} />
-              <Tooltip content={<ChartTooltip />} /><Legend wrapperStyle={{ color: axisColor }} />
-              <Line type="monotone" dataKey={visualization.yAxis} name={visualization.yAxis} stroke="var(--chart-1)" strokeWidth={2.5} dot={{ r: 3, fill: 'var(--chart-1)' }} activeDot={{ r: 5 }} />
+              <XAxis dataKey={visualization.xAxis} tick={{ fontSize: 11, fill: axisColor }} tickFormatter={axisLabel} minTickGap={18} tickLine={false} axisLine={{ stroke: gridColor }} />
+              <YAxis width={64} tick={{ fontSize: 11, fill: axisColor }} tickFormatter={formatTick} tickLine={false} axisLine={false} />
+              <Tooltip content={tooltip} />
+              <Line type="linear" dataKey={visualization.yAxis} name={metric} stroke="var(--chart-1)" strokeWidth={2.5} dot={data.length <= 24 ? { r: 3, fill: 'var(--chart-1)' } : false} activeDot={{ r: 5 }} isAnimationActive={false} />
             </LineChart>
           ) : chartType === 'pie' ? (
             <PieChart>
-              <Pie data={data} dataKey={visualization.yAxis} nameKey={visualization.xAxis} innerRadius={62} outerRadius={108} paddingAngle={2}>
+              <Pie data={data} dataKey={visualization.yAxis} nameKey={visualization.xAxis} innerRadius="50%" outerRadius="81%" paddingAngle={2} isAnimationActive={false}>
                 {data.map((entry, index) => <Cell fill={COLORS[index % COLORS.length]} stroke="var(--surface)" strokeWidth={2} key={`${entry[visualization.xAxis]}-${index}`} />)}
               </Pie>
-              <Tooltip content={<ChartTooltip />} /><Legend wrapperStyle={{ color: axisColor }} />
+              <Tooltip content={tooltip} /><Legend wrapperStyle={{ color: axisColor, fontSize: 11 }} iconType="circle" iconSize={8} />
             </PieChart>
           ) : (
-            <BarChart data={data} margin={{ top: 12, right: 18, bottom: 6, left: 4 }}>
-              <CartesianGrid stroke={gridColor} strokeDasharray="3 3" vertical={false} />
-              <XAxis dataKey={visualization.xAxis} tick={{ fontSize: 11, fill: axisColor }} tickLine={false} axisLine={{ stroke: gridColor }} />
-              <YAxis tick={{ fontSize: 11, fill: axisColor }} tickFormatter={(value) => number.format(value)} tickLine={false} axisLine={false} />
-              <Tooltip content={<ChartTooltip />} /><Legend wrapperStyle={{ color: axisColor }} />
-              <Bar dataKey={visualization.yAxis} name={visualization.yAxis} fill="var(--chart-1)" radius={[5, 5, 0, 0]} maxBarSize={52} />
+            <BarChart data={data} layout={horizontal ? 'vertical' : 'horizontal'} margin={{ top: 10, right: 20, bottom: 6, left: 6 }}>
+              <CartesianGrid stroke={gridColor} strokeDasharray="3 3" vertical={horizontal} horizontal={!horizontal} />
+              <XAxis type={horizontal ? 'number' : 'category'} dataKey={horizontal ? undefined : visualization.xAxis} tick={{ fontSize: 11, fill: axisColor }} tickFormatter={horizontal ? formatTick : axisLabel} minTickGap={18} tickLine={false} axisLine={{ stroke: gridColor }} />
+              <YAxis type={horizontal ? 'category' : 'number'} dataKey={horizontal ? visualization.xAxis : undefined} width={horizontal ? labelWidth : 64} tick={{ fontSize: 11, fill: axisColor }} tickFormatter={horizontal ? (value) => {
+                const label = axisLabel(value)
+                const limit = labelWidth > 74 ? 14 : 10
+                return label.length > limit ? label.slice(0, limit - 1) + '…' : label
+              } : formatTick} tickLine={false} axisLine={false} />
+              <Tooltip content={tooltip} cursor={{ fill: 'var(--accent-soft)' }} />
+              <Bar dataKey={visualization.yAxis} name={metric} fill="var(--chart-1)" radius={4} maxBarSize={26} isAnimationActive={false} />
             </BarChart>
           )}
         </ResponsiveContainer>
@@ -191,4 +240,5 @@ export default function ChartRenderer({ visualization }) {
       {exportError && <p className="mt-2 text-xs text-rose-600 dark:text-rose-300" role="alert">{exportError}</p>}
     </div>
   )
+  return expanded ? createPortal(chart, document.body) : chart
 }

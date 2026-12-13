@@ -9,9 +9,10 @@ function makeSuggestions({ columns = [], visualization }) {
     !/^(id|.*_id|.*_key)$/i.test(column) &&
     !/(percent|pct|share|proportion|revenue|sales|amount|total|count|quantity|value|date|day|month|year|time)/i.test(column))
 
-  if (isTimeSeries) suggestions.push(`Compare this ${measure || 'trend'} with the previous year`)
-  if (breakdown && measure) suggestions.push(`Compare ${measure} by ${breakdown}`)
-  if (!isTimeSeries && xAxis && measure) suggestions.push(`Show the top ${xAxis} by ${measure}`)
+  const words = (field) => field.replace(/_/g, ' ')
+  if (isTimeSeries) suggestions.push('Compare this trend with the previous year')
+  if (breakdown && measure) suggestions.push(`Break down that ${words(measure)} by ${words(breakdown)}`)
+  if (!isTimeSeries && xAxis && measure) suggestions.push(`Rank these groups by ${words(measure)}`)
   return [...new Set(suggestions)].slice(0, 3)
 }
 

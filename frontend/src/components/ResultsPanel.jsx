@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react'
-import { BarChart3, Code2, Lightbulb, Pin, Table2 } from 'lucide-react'
+import { BarChart3, Code2, Lightbulb, LoaderCircle, MessageSquareText, Pin, Table2 } from 'lucide-react'
 import DataTable from './ui/DataTable.jsx'
 import FollowUpChips from './FollowUpChips.jsx'
 import InsightCard from './InsightCard.jsx'
@@ -14,21 +14,21 @@ const resultTabs = [
   { id: 'sql', label: 'SQL', icon: Code2 },
 ]
 
-export default function ResultsPanel({ analysis, activeTab, onTabChange, onFollowUp, onPinResult, isPinned = false, pinError = '' }) {
+export default function ResultsPanel({ analysis, loading, activeTab, onTabChange, onFollowUp, onPinResult, isPinned = false, pinError = '' }) {
   const successful = analysis?.status === 'success'
   const clarification = analysis?.status === 'clarification_needed'
   const rejected = analysis?.status === 'rejected'
 
   return (
-    <section className="surface-card flex min-h-[400px] flex-col overflow-hidden sm:min-h-[460px] xl:min-h-[520px]" aria-label="Analysis results">
+    <section className="surface-card flex min-h-88 min-w-0 flex-col overflow-hidden min-[1080px]:min-h-[475px]" aria-label="Analysis results" aria-busy={loading || undefined}>
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4 md:px-6">
-        <div>
-          <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-accent">Analysis workspace</p>
-          <h3 className="mt-1 text-sm font-semibold text-ink">Results</h3>
+        <div className="flex items-center gap-3">
+          <span className="panel-icon"><BarChart3 size={18} aria-hidden="true" /></span>
+          <h3 className="panel-title">Analysis results</h3>
         </div>
         {successful && <div className="flex flex-wrap items-center gap-2">
-          <span className="rounded-full border border-line bg-surface-raised px-2.5 py-1 text-[11px] font-medium text-muted">
-            {analysis.rows.length} rows | {analysis.executionTime} ms{analysis.truncated ? ' | capped' : ''}
+          <span className="rounded-md bg-surface-raised px-2.5 py-1 text-[11px] font-medium tabular-nums text-muted">
+            {analysis.rows.length} {analysis.rows.length === 1 ? 'row' : 'rows'}{Number.isFinite(analysis.executionTime) ? ` · ${analysis.executionTime} ms` : ''}{analysis.truncated ? ' · capped' : ''}
           </span>
           {onPinResult && <button className={`button button-sm inline-flex gap-1.5 ${isPinned ? 'button-primary' : 'button-secondary'}`} onClick={onPinResult} type="button" aria-pressed={isPinned}>
             <Pin size={13} aria-hidden="true" className={isPinned ? 'fill-current' : ''} />{isPinned ? 'Pinned' : 'Pin result'}
@@ -49,10 +49,12 @@ export default function ResultsPanel({ analysis, activeTab, onTabChange, onFollo
           />
 
           {resultTabs.map(({ id }) => <div className="min-h-0 flex-1 p-4 sm:p-5 md:p-6" id={`result-panel-${id}`} key={id} role="tabpanel" aria-labelledby={`result-tab-${id}`} tabIndex={activeTab === id ? 0 : undefined} hidden={activeTab !== id}>
-            {activeTab === id && id === 'insight' && <InsightCard insight={analysis.insight} />}
+            {activeTab === id && id === 'insight' && <InsightCard insight={analysis.insight} observations={analysis.observations} explanation={analysis.explanation} />}
             {activeTab === id && id === 'chart' && (
               <Suspense fallback={<div className="grid min-h-80 place-items-center text-sm text-muted" role="status">Loading chart...</div>}>
-                <ChartRenderer visualization={analysis.visualization} />
+                {analysis.visualization?.type === 'table'
+                  ? <p className="rounded-xl border border-line bg-canvas p-5 text-sm text-muted">Open the Table tab to explore this result.</p>
+                  : <ChartRenderer visualization={analysis.visualization} />}
               </Suspense>
             )}
             {activeTab === id && id === 'table' && <DataTable columns={analysis.columns} rows={analysis.rows} truncated={analysis.truncated} />}
@@ -61,12 +63,15 @@ export default function ResultsPanel({ analysis, activeTab, onTabChange, onFollo
           {onFollowUp && <div className="px-4 pb-5 sm:px-5 md:px-6"><FollowUpChips columns={analysis.columns} visualization={analysis.visualization} onSelect={onFollowUp} /></div>}
         </>
       ) : (
-        <div className="grid flex-1 place-items-center p-8 text-center">
-          <div className="max-w-sm">
-            <span className={`mx-auto grid size-12 place-items-center rounded-2xl ${clarification ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300' : rejected ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300' : 'bg-accent-soft text-accent'}`}><BarChart3 size={21} /></span>
-            <h4 className="mt-4 text-sm font-semibold text-ink">{clarification ? 'A quick clarification' : rejected ? 'Let’s try a different question' : 'Your analysis will appear here'}</h4>
-            <p className="mt-1.5 text-xs leading-5 text-muted">{clarification ? analysis.explanation : rejected ? 'I couldn’t safely answer that question with the available data. Rephrase it or ask about a specific table, metric, or time period.' : 'Submit a question to see its insight, visualization, result table, and validated SQL in one place.'}</p>
-            {clarification && <p className="mt-3 text-[11px] font-medium text-accent">Answer in the conversation to continue.</p>}
+        <div className="grid flex-1 place-items-stretch p-4 sm:p-5">
+          <div className="result-placeholder grid place-items-center rounded-2xl border border-dashed border-line p-6 text-center">
+            <div className="relative max-w-xs">
+              <span className="empty-icon border border-accent-line">
+                {loading ? <LoaderCircle className="animate-spin" size={23} aria-hidden="true" /> : clarification || rejected ? <MessageSquareText size={23} aria-hidden="true" /> : <BarChart3 size={24} aria-hidden="true" />}
+              </span>
+              <h4 className="mt-4 font-display text-lg font-bold tracking-tight text-ink">{loading ? 'Analyzing your question' : clarification ? 'A quick clarification' : rejected ? 'Try a more specific question' : 'Your results will appear here'}</h4>
+              <p className="mt-1.5 text-sm leading-6 text-muted">{loading ? 'Preparing and checking the query.' : clarification ? analysis.explanation : rejected ? analysis.message : 'Run a question to see its chart, key findings, data table, and SQL.'}</p>
+            </div>
           </div>
         </div>
       )}
