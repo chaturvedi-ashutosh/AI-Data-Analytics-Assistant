@@ -1,6 +1,11 @@
 import 'dotenv/config'
 
 const port = Number(process.env.PORT) || 3000
+const geminiTimeoutMs = Number(process.env.GEMINI_TIMEOUT_MS || 30000)
+
+if (!Number.isInteger(geminiTimeoutMs) || geminiTimeoutMs < 1 || geminiTimeoutMs > 2147483647) {
+  throw new Error('GEMINI_TIMEOUT_MS must be a positive timeout in milliseconds.')
+}
 
 export const config = {
   port,
@@ -18,11 +23,9 @@ export const config = {
   analyticsDatabaseRole: process.env.ANALYTICS_DB_ROLE || 'analytics_user',
   analyticsQueryTimeoutMs: Number(process.env.ANALYTICS_QUERY_TIMEOUT_MS) || 5000,
   analyticsMaxRows: Number(process.env.ANALYTICS_MAX_ROWS) || 500,
-  ollamaHost: process.env.OLLAMA_HOST || 'http://127.0.0.1:11434',
-  ollamaModel: process.env.OLLAMA_MODEL || 'qwen2.5-coder:7b',
-  ollamaTimeoutMs: Number(process.env.OLLAMA_TIMEOUT_MS) || 120000,
-  ollamaTemperature: Number(process.env.OLLAMA_TEMPERATURE ?? 0.1),
-  ollamaNumCtx: Number(process.env.OLLAMA_NUM_CTX) || 8192,
+  geminiApiKey: process.env.GEMINI_API_KEY?.trim(),
+  geminiModel: process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash-lite',
+  geminiTimeoutMs,
   analyticsSystemPrompt: process.env.ANALYTICS_SYSTEM_PROMPT,
 }
 

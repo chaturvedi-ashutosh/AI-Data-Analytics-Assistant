@@ -17,15 +17,15 @@ const pageTitles = {
 function serviceState(value, requestFailed) {
   if (value === 'ok' || value === true) return 'online'
   if (value === 'unavailable' || value === 'error' || value === false) return 'offline'
+  if (value === 'unknown') return 'unknown'
   return requestFailed ? 'offline' : 'checking'
 }
 
 function HealthStatus({ health, error }) {
   const api = serviceState(health?.services?.api, Boolean(error))
   const database = serviceState(health?.services?.database, Boolean(error))
-  const ollamaValue = health?.services?.ollama
-  const ollama = ollamaValue === undefined ? 'not-reported' : serviceState(ollamaValue, false)
-  const items = [{ label: 'API', state: api }, { label: 'DB', state: database }, { label: 'Ollama', state: ollama }]
+  const gemini = serviceState(health?.services?.gemini, Boolean(error))
+  const items = [{ label: 'API', state: api }, { label: 'DB', state: database }, { label: 'Gemini', state: gemini }]
 
   return (
     <div className="flex items-center gap-2 sm:gap-3" aria-label="Service health" aria-live="polite">
